@@ -8,7 +8,6 @@ import { useSave } from "@/lib/hooks";
 import type { StateRow } from "@/lib/types";
 
 const columns: Column<StateRow>[] = [
-  { key: "id", header: "ID", cell: (r) => <span className="text-slate-500">{r.id}</span>, className: "w-20" },
   { key: "name", header: "Name", primary: true, cell: (r) => <span className="font-medium text-slate-900">{r.name}</span> },
   { key: "districts", header: "Districts", cell: (r) => <Badge tone={r.districtCount ? "blue" : "slate"}>{r.districtCount}</Badge> },
 ];

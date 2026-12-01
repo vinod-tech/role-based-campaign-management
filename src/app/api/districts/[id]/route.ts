@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { ObjectId } from "mongodb";
-import { col } from "@/db";
+import { campaigns, channelDistricts, districts, msos } from "@/db/entities";
 import { requireAdmin } from "@/lib/auth";
 import { handle, HttpError, idFrom } from "@/lib/http";
 import { idSchema } from "@/lib/validation";
@@ -17,18 +16,22 @@ export const PUT = handle(async (req: Request, ctx: Ctx) => {
   await requireAdmin();
   const id = await idFrom(ctx);
   const body = schema.parse(await req.json());
-  const res = await col.districts.updateOne({ _id: id }, { $set: { name: body.name, stateId: new ObjectId(body.stateId) } });
-  if (res.matchedCount === 0) throw new HttpError(404, "District not found");
-  return Response.json({ id: id.toHexString(), name: body.name, stateId: body.stateId });
+  const exists = await districts.byId(id);
+  if (!exists) throw new HttpError(404, "District not found");
+  await districts.update(id, { name: body.name, stateId: body.stateId });
+  return Response.json({ id, name: body.name, stateId: body.stateId });
 });
 
 export const DELETE = handle(async (_req: Request, ctx: Ctx) => {
   await requireAdmin();
   const id = await idFrom(ctx);
   // Cascade: MSOs in the district and channel coverage links to it.
-  await col.msos.deleteMany({ districtId: id });
-  await col.channelDistricts.deleteMany({ districtId: id });
-  await col.campaigns.updateMany({ districtIds: id }, { $pull: { districtIds: id } });
-  await col.districts.deleteOne({ _id: id });
+  const msoRows = await msos.byDistrict(id);
+  await Promise.all(msoRows.map((m) => msos.delete(m.id)));
+  await channelDistricts.deleteForDistrict(id);
+  const all = await campaigns.all();
+  const affected = all.filter((c) => c.districtIds.includes(id));
+  await Promise.all(affected.map((c) => campaigns.update(c.id, { districtIds: c.districtIds.filter((x) => x !== id) })));
+  await districts.delete(id);
   return Response.json({ ok: true });
 });

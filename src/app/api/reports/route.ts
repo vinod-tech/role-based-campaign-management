@@ -1,9 +1,8 @@
-import { ObjectId } from "mongodb";
-import { col } from "@/db";
+import { campaigns, sponsors } from "@/db/entities";
 import { requireAdmin } from "@/lib/auth";
-import { loadCampaignDetails, type CampaignWhere } from "@/lib/campaigns";
+import { loadCampaignDetails } from "@/lib/campaigns";
 import { todayStr } from "@/lib/date";
-import { handle, intParam } from "@/lib/http";
+import { handle, isId } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -17,17 +16,20 @@ export const GET = handle(async (req: Request) => {
   const from = u.searchParams.get("from") ?? "";
   const to = u.searchParams.get("to") ?? "";
   const status = u.searchParams.get("status");
-  const sponsorId = intParam(u, "sponsorId");
-  const where: CampaignWhere = {};
-  if (DATE.test(from)) where.endDate = { $gte: from };
-  if (DATE.test(to)) where.startDate = { $lte: to };
-  if (sponsorId !== undefined) {
-    if (!ObjectId.isValid(String(sponsorId))) return Response.json({ items: [] });
-    where.sponsorId = new ObjectId(String(sponsorId));
+  const sponsorId = u.searchParams.get("sponsorId") ?? "";
+
+  let rows = await campaigns.all();
+  if (DATE.test(from)) rows = rows.filter((r) => r.endDate >= from);
+  if (DATE.test(to)) rows = rows.filter((r) => r.startDate <= to);
+  if (sponsorId) {
+    if (!isId(sponsorId)) return Response.json({ items: [] });
+    rows = rows.filter((r) => r.sponsorId === sponsorId);
   }
-  if (status === "running") Object.assign(where, { startDate: { $lte: today }, endDate: { $gte: today } });
-  if (status === "upcoming") where.startDate = { $gt: today };
-  if (status === "completed") where.endDate = { $lt: today };
-  const items = await loadCampaignDetails({ where, limit: 500, skip: 0 });
+  if (status === "running") rows = rows.filter((r) => r.startDate <= today && r.endDate >= today);
+  if (status === "upcoming") rows = rows.filter((r) => r.startDate > today);
+  if (status === "completed") rows = rows.filter((r) => r.endDate < today);
+
+  const ids = rows.map((r) => r.id);
+  const items = await loadCampaignDetails({ where: { ids } });
   return Response.json({ items });
 });

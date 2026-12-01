@@ -10,7 +10,6 @@ import type { SponsorRow } from "@/lib/types";
 const dash = (v: string | null) => v || <span className="text-slate-300">—</span>;
 
 const columns: Column<SponsorRow>[] = [
-  { key: "id", header: "ID", cell: (r) => <span className="text-slate-500">{r.id}</span>, className: "w-16" },
   { key: "name", header: "Name", primary: true, cell: (r) => <span className="font-medium text-slate-900">{r.name}</span> },
   { key: "username", header: "Username", cell: (r) => (r.username ? <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{r.username}</code> : dash(null)) },
   { key: "email", header: "Email", cell: (r) => dash(r.email) },

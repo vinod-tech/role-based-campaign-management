@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { ObjectId } from "mongodb";
 
 const emptyToNull = (v: string | undefined) => (v && v.length ? v : null);
 
@@ -10,8 +9,8 @@ export const optionalEmail = z
   .optional()
   .transform(emptyToNull);
 
-/** Mongo ObjectId as a 24-char hex string. */
-export const idSchema = z.string().refine((v) => ObjectId.isValid(v), "Invalid id");
+/** Entity id as a 24-char hex string. */
+export const idSchema = z.string().refine((v) => /^[0-9a-fA-F]{24}$/.test(v), "Invalid id");
 
 export const idArray = z.array(idSchema);
 

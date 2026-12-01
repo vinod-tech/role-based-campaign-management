@@ -17,7 +17,7 @@ const columns: Column<CampaignDetail>[] = [
   { key: "states", header: "States", cell: (r) => r.states.length },
   { key: "districts", header: "Districts", cell: (r) => r.districts.length },
   { key: "channels", header: "Channels", cell: (r) => r.channels.length },
-  { key: "slot", header: "Slot", cell: (r) => r.slot },
+  { key: "slot", header: "Rotation", cell: (r) => r.slot },
   { key: "status", header: "Status", cell: (r) => <StatusBadge status={r.status} /> },
 ];
 
@@ -48,7 +48,7 @@ export default function ReportsPage() {
   }, [items]);
 
   function exportCsv() {
-    const head = ["Campaign", "Company", "Start", "End", "Slot", "Status", "States", "Districts", "Channels"];
+    const head = ["Campaign", "Company", "Start", "End", "Rotation", "Status", "States", "Districts", "Channels"];
     const rows = items.map((c) => [c.name, c.sponsorName, c.startDate, c.endDate, c.slot, c.status, c.states.join("; "), c.districts.join("; "), c.channels.map((x) => x.name).join("; ")]);
     const csv = [head, ...rows].map((r) => r.map(csvEscape).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));

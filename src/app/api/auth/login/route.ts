@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { col } from "@/db";
+import { users } from "@/db/entities";
 import { seedIfEmpty } from "@/db/seed";
 import { startSession } from "@/lib/auth";
 import { handle, HttpError } from "@/lib/http";
@@ -12,8 +12,8 @@ const schema = z.object({ username: z.string().trim().min(1, "Username is requir
 export const POST = handle(async (req: Request) => {
   const body = schema.parse(await req.json().catch(() => ({})));
   await seedIfEmpty().catch(() => undefined);
-  const u = await col.users.findOne({ username: body.username });
+  const u = await users.byUsername(body.username);
   if (!u || !verifyPassword(body.password, u.passwordHash)) throw new HttpError(401, "Invalid username or password.");
-  await startSession(u._id.toHexString());
-  return Response.json({ id: u._id.toHexString(), name: u.name, role: u.role });
+  await startSession(u.id);
+  return Response.json({ id: u.id, name: u.name, role: u.role });
 });

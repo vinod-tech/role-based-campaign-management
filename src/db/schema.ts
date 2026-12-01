@@ -1,63 +1,56 @@
-// MongoDB document models (replaces the Drizzle/Postgres schema).
-// Related documents reference each other by ObjectId; campaigns keep
-// arrays of ObjectIds for their state/district/channel coverage.
-import type { ObjectId } from "mongodb";
-
+// DynamoDB item models. All entities live in one table keyed by pk/sk;
+// related records reference each other by id (24-char hex string).
 export type Sponsor = {
-  _id: ObjectId;
+  id: string;
   name: string;
   email: string | null;
   contactNo: string | null;
   contactPerson: string | null;
-  createdAt: Date;
+  createdAt: string; // ISO timestamp
 };
 
 export type User = {
-  _id: ObjectId;
+  id: string;
   username: string;
   passwordHash: string;
   name: string;
   role: "admin" | "sponsor";
-  sponsorId: ObjectId | null;
+  sponsorId: string | null;
 };
 
-export type State = { _id: ObjectId; name: string };
+export type State = { id: string; name: string };
 
-export type District = { _id: ObjectId; name: string; stateId: ObjectId };
+export type District = { id: string; name: string; stateId: string };
 
-export type Mso = { _id: ObjectId; name: string; stateId: ObjectId; districtId: ObjectId; noBox: number };
+export type Mso = { id: string; name: string; stateId: string; districtId: string; noBox: number };
 
 export type Channel = {
-  _id: ObjectId;
+  id: string;
   name: string;
   url: string;
   operatorName: string | null;
   operatorContact: string | null;
   operatorEmail: string | null;
-  stateId: ObjectId | null;
+  stateId: string | null;
   active: boolean;
-  createdAt: Date;
+  createdAt: string; // ISO timestamp
 };
 
-export type ChannelDistrict = { _id: ObjectId; channelId: ObjectId; districtId: ObjectId };
+export type ChannelDistrict = { channelId: string; districtId: string };
 
-export type ChannelMso = { _id: ObjectId; channelId: ObjectId; msoId: ObjectId };
+export type ChannelMso = { channelId: string; msoId: string };
 
 export type Campaign = {
-  _id: ObjectId;
+  id: string;
   name: string;
-  sponsorId: ObjectId;
+  sponsorId: string;
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
   slot: number;
-  stateIds: ObjectId[];
-  districtIds: ObjectId[];
-  channelIds: ObjectId[];
-  createdAt: Date;
+  stateIds: string[];
+  districtIds: string[];
+  channelIds: string[];
+  createdAt: string; // ISO timestamp
 };
 
-export type ChannelDistrictLink = { channelId: ObjectId; districtId: ObjectId };
-
-export type ChannelMsoLink = { channelId: ObjectId; msoId: ObjectId };
-
-export type SeedLock = { _id: string; at: Date };
+export type SeedLock = { pk: string; at: string };

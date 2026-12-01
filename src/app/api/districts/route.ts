@@ -1,8 +1,7 @@
-import { ObjectId } from "mongodb";
 import { z } from "zod";
-import { col, ensureIndexes } from "@/db";
+import { districts, states } from "@/db/entities";
 import { requireAdmin } from "@/lib/auth";
-import { handle, intParam, rxQ, paging } from "@/lib/http";
+import { handle, isId, paging } from "@/lib/http";
 import { idSchema } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -14,40 +13,36 @@ const schema = z.object({
 
 export const GET = handle(async (req: Request) => {
   await requireAdmin();
-  await ensureIndexes();
   const { u, page, pageSize, q, offset } = paging(req);
-  const stateId = intParam(u, "stateId");
-  const where: Record<string, unknown> = {};
+  const stateId = u.searchParams.get("stateId") ?? "";
+
+  let rows = await districts.all();
   if (q) {
-    const states = await col.states.find({ name: { $regex: rxQ(q), $options: "i" } }, { projection: { _id: 1 } }).toArray();
-    const rx = { $regex: rxQ(q), $options: "i" };
-    where.$or = [{ name: rx }, ...(states.length ? [{ stateId: { $in: states.map((s) => s._id) } }] : [])];
+    const needle = q.toLowerCase();
+    const matchedStates = (await states.all()).filter((s) => s.name.toLowerCase().includes(needle));
+    const stateIds = new Set(matchedStates.map((s) => s.id));
+    rows = rows.filter((d) => d.name.toLowerCase().includes(needle) || stateIds.has(d.stateId));
   }
-  if (stateId !== undefined) {
-    if (!ObjectId.isValid(String(stateId))) return Response.json({ items: [], total: 0, page, pageSize });
-    where.stateId = new ObjectId(String(stateId));
+  if (stateId) {
+    if (!isId(stateId)) return Response.json({ items: [], total: 0, page, pageSize });
+    rows = rows.filter((d) => d.stateId === stateId);
   }
-  const [total, items] = await Promise.all([
-    col.districts.countDocuments(where),
-    col.districts
-      .aggregate<{ id: string; name: string; stateId: string; stateName: string }>([
-        { $match: where },
-        { $lookup: { from: "states", localField: "stateId", foreignField: "_id", as: "s" } },
-        { $unwind: "$s" },
-        { $sort: { "s.name": 1, name: 1 } },
-        { $skip: offset },
-        { $limit: pageSize },
-        { $project: { _id: 0, id: { $toString: "$_id" }, name: 1, stateId: { $toString: "$stateId" }, stateName: "$s.name" } },
-      ])
-      .toArray(),
-  ]);
+  const stateRows = await states.all();
+  const stateName = new Map(stateRows.map((s) => [s.id, s.name]));
+  rows.sort((a, b) => (stateName.get(a.stateId) ?? "").localeCompare(stateName.get(b.stateId) ?? "") || a.name.localeCompare(b.name));
+  const total = rows.length;
+  const items = rows.slice(offset, offset + pageSize).map((d) => ({
+    id: d.id,
+    name: d.name,
+    stateId: d.stateId,
+    stateName: stateName.get(d.stateId) ?? "",
+  }));
   return Response.json({ items, total, page, pageSize });
 });
 
 export const POST = handle(async (req: Request) => {
   await requireAdmin();
   const body = schema.parse(await req.json());
-  const _id = new ObjectId();
-  await col.districts.insertOne({ _id, name: body.name, stateId: new ObjectId(body.stateId) });
-  return Response.json({ id: _id.toHexString(), name: body.name, stateId: body.stateId }, { status: 201 });
+  const created = await districts.create({ name: body.name, stateId: body.stateId });
+  return Response.json({ id: created.id, name: created.name, stateId: created.stateId }, { status: 201 });
 });

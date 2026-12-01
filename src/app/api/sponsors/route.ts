@@ -1,8 +1,7 @@
-import { ObjectId } from "mongodb";
 import { z } from "zod";
-import { col, ensureIndexes } from "@/db";
+import { campaigns, sponsors, users, newId } from "@/db/entities";
 import { requireAdmin } from "@/lib/auth";
-import { handle, rxQ, paging } from "@/lib/http";
+import { handle, paging } from "@/lib/http";
 import { hashPassword } from "@/lib/password";
 import { sponsorBase } from "@/lib/validation";
 
@@ -12,82 +11,58 @@ const createSchema = z.object({ ...sponsorBase, password: z.string().min(6, "Pas
 
 export const GET = handle(async (req: Request) => {
   await requireAdmin();
-  await ensureIndexes();
   const { page, pageSize, q, offset } = paging(req);
-  const where: Record<string, unknown> = {};
+  let rows = await sponsors.all();
   if (q) {
-    const rx = { $regex: rxQ(q), $options: "i" };
-    const users = await col.users.find({ username: rx }, { projection: { sponsorId: 1 } }).toArray();
-    const sponsorIds = users.map((u) => u.sponsorId).filter((x): x is ObjectId => !!x);
-    where.$or = [
-      { name: rx },
-      { contactPerson: rx },
-      { contactNo: rx },
-      { email: rx },
-      ...(sponsorIds.length ? [{ _id: { $in: sponsorIds } }] : []),
-    ];
+    const needle = q.toLowerCase();
+    const matchedUsers = (await users.all()).filter((u) => u.username.toLowerCase().includes(needle));
+    const sponsorIds = new Set(matchedUsers.map((u) => u.sponsorId).filter((x): x is string => !!x));
+    rows = rows.filter(
+      (s) =>
+        s.name.toLowerCase().includes(needle) ||
+        (s.contactPerson ?? "").toLowerCase().includes(needle) ||
+        (s.contactNo ?? "").toLowerCase().includes(needle) ||
+        (s.email ?? "").toLowerCase().includes(needle) ||
+        sponsorIds.has(s.id),
+    );
   }
-  const [total, items] = await Promise.all([
-    col.sponsors.countDocuments(where),
-    col.sponsors
-      .aggregate<{ id: string; name: string; username: string | null; email: string | null; contactNo: string | null; contactPerson: string | null; campaignCount: number }>([
-        { $match: where },
-        { $sort: { _id: -1 } },
-        { $skip: offset },
-        { $limit: pageSize },
-        {
-          $lookup: {
-            from: "users",
-            let: { sid: "$_id" },
-            pipeline: [{ $match: { $expr: { $eq: ["$sponsorId", "$$sid"] } } }, { $project: { _id: 0, username: 1 } }],
-            as: "u",
-          },
-        },
-        {
-          $lookup: {
-            from: "campaigns",
-            let: { sid: "$_id" },
-            pipeline: [{ $match: { $expr: { $eq: ["$sponsorId", "$$sid"] } } }, { $count: "n" }],
-            as: "c",
-          },
-        },
-        {
-          $project: {
-            _id: 0,
-            id: { $toString: "$_id" },
-            name: 1,
-            username: { $ifNull: [{ $arrayElemAt: ["$u.username", 0] }, null] },
-            email: 1,
-            contactNo: 1,
-            contactPerson: 1,
-            campaignCount: { $ifNull: [{ $arrayElemAt: ["$c.n", 0] }, 0] },
-          },
-        },
-      ])
-      .toArray(),
-  ]);
+  rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : b.id > a.id ? 1 : -1));
+  const total = rows.length;
+  const pageRows = rows.slice(offset, offset + pageSize);
+  const [allUsers, allCampaigns] = await Promise.all([users.all(), campaigns.all()]);
+  const usernameBySponsor = new Map<string, string>();
+  for (const u of allUsers) if (u.sponsorId) usernameBySponsor.set(u.sponsorId, u.username);
+  const campaignCount = new Map<string, number>();
+  for (const c of allCampaigns) campaignCount.set(c.sponsorId, (campaignCount.get(c.sponsorId) ?? 0) + 1);
+  const items = pageRows.map((s) => ({
+    id: s.id,
+    name: s.name,
+    username: usernameBySponsor.get(s.id) ?? null,
+    email: s.email,
+    contactNo: s.contactNo,
+    contactPerson: s.contactPerson,
+    campaignCount: campaignCount.get(s.id) ?? 0,
+  }));
   return Response.json({ items, total, page, pageSize });
 });
 
 export const POST = handle(async (req: Request) => {
   await requireAdmin();
   const { username, password, ...fields } = createSchema.parse(await req.json());
-  const _id = new ObjectId();
-  await col.sponsors.insertOne({
-    _id,
+  const created = await sponsors.create({
     name: fields.name,
     email: fields.email,
     contactNo: fields.contactNo,
     contactPerson: fields.contactPerson,
-    createdAt: new Date(),
+    createdAt: new Date().toISOString(),
   });
-  await col.users.insertOne({
-    _id: new ObjectId(),
+  await users.createLogin({
+    id: newId(),
     username,
     passwordHash: hashPassword(password),
     name: fields.contactPerson ?? fields.name,
     role: "sponsor",
-    sponsorId: _id,
+    sponsorId: created.id,
   });
-  return Response.json({ id: _id.toHexString() }, { status: 201 });
+  return Response.json({ id: created.id }, { status: 201 });
 });

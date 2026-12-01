@@ -50,6 +50,8 @@ export type ChannelRow = {
   msoNames: string[];
 };
 
+export type ChannelListRow = ChannelRow;
+
 export type CampaignChannel = {
   id: Id;
   name: string;

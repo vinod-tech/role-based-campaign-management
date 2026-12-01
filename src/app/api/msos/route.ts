@@ -1,8 +1,7 @@
-import { ObjectId } from "mongodb";
 import { z } from "zod";
-import { col, ensureIndexes } from "@/db";
+import { districts, msos, states } from "@/db/entities";
 import { requireAdmin } from "@/lib/auth";
-import { handle, intParam, rxQ, paging } from "@/lib/http";
+import { handle, isId, paging } from "@/lib/http";
 import { idSchema } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -16,59 +15,52 @@ const schema = z.object({
 
 export const GET = handle(async (req: Request) => {
   await requireAdmin();
-  await ensureIndexes();
   const { u, page, pageSize, q, offset } = paging(req);
-  const stateId = intParam(u, "stateId");
-  const where: Record<string, unknown> = {};
+  const stateId = u.searchParams.get("stateId") ?? "";
+
+  let rows = await msos.all();
   if (q) {
-    const rx = { $regex: rxQ(q), $options: "i" };
-    const [states, districts] = await Promise.all([
-      col.states.find({ name: rx }, { projection: { _id: 1 } }).toArray(),
-      col.districts.find({ name: rx }, { projection: { _id: 1 } }).toArray(),
+    const needle = q.toLowerCase();
+    const [matchedStates, matchedDistricts] = await Promise.all([
+      states.all().then((s) => s.filter((x) => x.name.toLowerCase().includes(needle))),
+      districts.all().then((d) => d.filter((x) => x.name.toLowerCase().includes(needle))),
     ]);
-    const ors: Record<string, unknown>[] = [{ name: rx }];
-    if (states.length) ors.push({ stateId: { $in: states.map((s) => s._id) } });
-    if (districts.length) ors.push({ districtId: { $in: districts.map((d) => d._id) } });
-    where.$or = ors;
+    const stateIds = new Set(matchedStates.map((s) => s.id));
+    const districtIds = new Set(matchedDistricts.map((d) => d.id));
+    rows = rows.filter((m) => m.name.toLowerCase().includes(needle) || stateIds.has(m.stateId) || districtIds.has(m.districtId));
   }
-  if (stateId !== undefined) {
-    if (!ObjectId.isValid(String(stateId))) return Response.json({ items: [], total: 0, page, pageSize });
-    where.stateId = new ObjectId(String(stateId));
+  if (stateId) {
+    if (!isId(stateId)) return Response.json({ items: [], total: 0, page, pageSize });
+    rows = rows.filter((m) => m.stateId === stateId);
   }
-  const [total, items] = await Promise.all([
-    col.msos.countDocuments(where),
-    col.msos
-      .aggregate<{ id: string; name: string; stateId: string; stateName: string; districtId: string; districtName: string; noBox: number }>([
-        { $match: where },
-        { $lookup: { from: "states", localField: "stateId", foreignField: "_id", as: "s" } },
-        { $lookup: { from: "districts", localField: "districtId", foreignField: "_id", as: "d" } },
-        { $unwind: "$s" },
-        { $unwind: "$d" },
-        { $sort: { "s.name": 1, "d.name": 1, name: 1 } },
-        { $skip: offset },
-        { $limit: pageSize },
-        {
-          $project: {
-            _id: 0,
-            id: { $toString: "$_id" },
-            name: 1,
-            stateId: { $toString: "$stateId" },
-            stateName: "$s.name",
-            districtId: { $toString: "$districtId" },
-            districtName: "$d.name",
-            noBox: 1,
-          },
-        },
-      ])
-      .toArray(),
-  ]);
+  const [stateRows, districtRows] = await Promise.all([states.all(), districts.all()]);
+  const stateName = new Map(stateRows.map((s) => [s.id, s.name]));
+  const districtName = new Map(districtRows.map((d) => [d.id, d.name]));
+  rows.sort(
+    (a, b) =>
+      (stateName.get(a.stateId) ?? "").localeCompare(stateName.get(b.stateId) ?? "") ||
+      (districtName.get(a.districtId) ?? "").localeCompare(districtName.get(b.districtId) ?? "") ||
+      a.name.localeCompare(b.name),
+  );
+  const total = rows.length;
+  const items = rows.slice(offset, offset + pageSize).map((m) => ({
+    id: m.id,
+    name: m.name,
+    stateId: m.stateId,
+    stateName: stateName.get(m.stateId) ?? "",
+    districtId: m.districtId,
+    districtName: districtName.get(m.districtId) ?? "",
+    noBox: m.noBox,
+  }));
   return Response.json({ items, total, page, pageSize });
 });
 
 export const POST = handle(async (req: Request) => {
   await requireAdmin();
   const body = schema.parse(await req.json());
-  const _id = new ObjectId();
-  await col.msos.insertOne({ _id, name: body.name, stateId: new ObjectId(body.stateId), districtId: new ObjectId(body.districtId), noBox: body.noBox });
-  return Response.json({ id: _id.toHexString(), name: body.name, stateId: body.stateId, districtId: body.districtId, noBox: body.noBox }, { status: 201 });
+  const created = await msos.create({ name: body.name, stateId: body.stateId, districtId: body.districtId, noBox: body.noBox });
+  return Response.json(
+    { id: created.id, name: created.name, stateId: created.stateId, districtId: created.districtId, noBox: created.noBox },
+    { status: 201 },
+  );
 });

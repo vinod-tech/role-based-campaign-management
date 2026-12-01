@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CampaignCard } from "@/components/CampaignCard";
 import { Card, EmptyState, Button, Skeleton } from "@/components/ui";
@@ -13,6 +14,8 @@ export function MyCampaigns({ name }: { name: string }) {
     queryKey: ["my-campaigns"],
     queryFn: () => api<{ items: CampaignDetail[] }>("/api/my-campaigns"),
   });
+  const [district, setDistrict] = useState("");
+
   const items = [...(data?.items ?? [])].sort((a, b) => ORDER[a.status] - ORDER[b.status] || a.startDate.localeCompare(b.startDate));
   const count = (s: CampaignDetail["status"]) => items.filter((i) => i.status === s).length;
 
@@ -24,7 +27,7 @@ export function MyCampaigns({ name }: { name: string }) {
           {data?.items[0] ? `${data.items[0].sponsorName} · ` : ""}Your assigned campaigns. Channels can be played while a campaign is running.
         </p>
         {items.length > 0 && (
-          <div className="mt-4 flex flex-wrap gap-2 text-sm">
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
             <span className="rounded-full bg-emerald-50 px-3 py-1 font-medium text-emerald-700">{count("running")} running</span>
             <span className="rounded-full bg-sky-50 px-3 py-1 font-medium text-sky-700">{count("upcoming")} upcoming</span>
             <span className="rounded-full bg-slate-200/70 px-3 py-1 font-medium text-slate-600">{count("completed")} completed</span>
@@ -53,7 +56,7 @@ export function MyCampaigns({ name }: { name: string }) {
       ) : (
         <div className="space-y-5">
           {items.map((c) => (
-            <CampaignCard key={c.id} campaign={c} />
+            <CampaignCard key={c.id} campaign={c} activeDistrict={district} onDistrictSelect={setDistrict} />
           ))}
         </div>
       )}

@@ -8,12 +8,11 @@ import { fmtDate } from "@/lib/date";
 import type { CampaignDetail } from "@/lib/types";
 
 const columns: Column<CampaignDetail>[] = [
-  { key: "id", header: "ID", cell: (r) => <span className="text-slate-500">{r.id}</span>, className: "w-16" },
   { key: "name", header: "Campaign Name", primary: true, cell: (r) => <span className="font-medium text-slate-900">{r.name}</span> },
   { key: "company", header: "Company", cell: (r) => r.sponsorName },
   { key: "start", header: "Start Date", cell: (r) => <span className="whitespace-nowrap">{fmtDate(r.startDate)}</span> },
   { key: "end", header: "End Date", cell: (r) => <span className="whitespace-nowrap">{fmtDate(r.endDate)}</span> },
-  { key: "slot", header: "Slot", cell: (r) => r.slot },
+  { key: "slot", header: "Rotation", cell: (r) => r.slot },
   { key: "channels", header: "Channels", cell: (r) => r.channels.length },
   { key: "status", header: "Status", cell: (r) => <StatusBadge status={r.status} /> },
 ];

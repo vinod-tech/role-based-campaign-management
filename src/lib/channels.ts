@@ -1,95 +1,69 @@
 import "server-only";
-import { ObjectId } from "mongodb";
-import { col } from "@/db";
+import { channelDistricts, channelMsos, channels, districts, msos, states } from "@/db/entities";
+import type { Channel, ChannelDistrict, ChannelMso, District, Mso, State } from "@/db/schema";
+import type { ChannelListRow } from "./types";
 
-export type ChannelListRow = {
-  id: string;
-  name: string;
-  url: string;
-  operatorName: string | null;
-  operatorContact: string | null;
-  operatorEmail: string | null;
-  stateId: string | null;
-  stateName: string | null;
-  active: boolean;
-  districtIds: string[];
-  districtNames: string[];
-  msoIds: string[];
-  msoNames: string[];
-};
+/** Channel list/detail rows with their district + MSO coverage resolved.
+ * Replaces the Mongo aggregate pipeline with plain queries + in-memory joins. */
+export async function listChannels(where: Partial<Channel> & { ids?: string[] } = {}, limit?: number, skip = 0): Promise<ChannelListRow[]> {
+  let rows: Channel[] = await channels.all();
+  if (where.ids) {
+    const idSet = new Set(where.ids);
+    rows = rows.filter((r) => idSet.has(r.id));
+  }
+  if (where.id) rows = rows.filter((r) => r.id === where.id);
+  if (where.name) rows = rows.filter((r) => r.name === where.name);
+  if (where.stateId !== undefined) rows = rows.filter((r) => r.stateId === where.stateId);
+  if (where.active !== undefined) rows = rows.filter((r) => r.active === where.active);
+  // Newest first to mirror the old { _id: -1 } sort.
+  rows.sort((a, b) => (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : b.id > a.id ? 1 : -1));
+  if (skip) rows = rows.slice(skip);
+  if (limit !== undefined) rows = rows.slice(0, limit);
+  if (rows.length === 0) return [];
 
-/**
- * Channel list/detail rows with their district + MSO coverage resolved.
- * Replaces the Postgres correlated-subquery projections in the old channelFields.
- */
-export async function listChannels(where: Record<string, unknown> = {}, limit?: number, skip = 0): Promise<ChannelListRow[]> {
-  const pipeline: Record<string, unknown>[] = [
-    { $match: where },
-    { $sort: { _id: -1 } },
-    ...(limit !== undefined ? [{ $skip: skip }, { $limit: limit }] : []),
-    {
-      $lookup: {
-        from: "channel_districts",
-        let: { cid: "$_id" },
-        pipeline: [
-          { $match: { $expr: { $eq: ["$channelId", "$$cid"] } } },
-          { $lookup: { from: "districts", localField: "districtId", foreignField: "_id", as: "d" } },
-          { $unwind: "$d" },
-          { $sort: { "d.name": 1 } },
-          { $project: { _id: 0, districtId: 1, name: "$d.name" } },
-        ],
-        as: "districts",
-      },
-    },
-    {
-      $lookup: {
-        from: "channel_msos",
-        let: { cid: "$_id" },
-        pipeline: [
-          { $match: { $expr: { $eq: ["$channelId", "$$cid"] } } },
-          { $lookup: { from: "msos", localField: "msoId", foreignField: "_id", as: "m" } },
-          { $unwind: "$m" },
-          { $group: { _id: "$m.name", msoId: { $first: "$m._id" } } },
-          { $sort: { _id: 1 } },
-          { $project: { _id: 0, msoId: 1, name: "$_id" } },
-        ],
-        as: "msos",
-      },
-    },
-    { $lookup: { from: "states", localField: "stateId", foreignField: "_id", as: "state" } },
-    {
-      $project: {
-        _id: 0,
-        id: { $toString: "$_id" },
-        name: 1,
-        url: 1,
-        operatorName: 1,
-        operatorContact: 1,
-        operatorEmail: 1,
-        stateId: { $toString: "$stateId" },
-        stateName: { $ifNull: [{ $arrayElemAt: ["$state.name", 0] }, null] },
-        active: 1,
-        districtIds: "$districts.districtId",
-        districtNames: "$districts.name",
-        msoIds: "$msos.msoId",
-        msoNames: "$msos.name",
-      },
-    },
-  ];
-  const rows = await col.channels.aggregate<Record<string, unknown>>(pipeline).toArray();
-  return rows.map((r) => ({
-    id: r.id as string,
-    name: r.name as string,
-    url: r.url as string,
-    operatorName: (r.operatorName as string | null) ?? null,
-    operatorContact: (r.operatorContact as string | null) ?? null,
-    operatorEmail: (r.operatorEmail as string | null) ?? null,
-    stateId: (r.stateId as string | null) ?? null,
-    stateName: (r.stateName as string | null) ?? null,
-    active: r.active as boolean,
-    districtIds: ((r.districtIds as unknown[]) ?? []).map((x) => (x instanceof ObjectId ? x.toHexString() : String(x))),
-    districtNames: (r.districtNames as string[]) ?? [],
-    msoIds: ((r.msoIds as unknown[]) ?? []).map((x) => (x instanceof ObjectId ? x.toHexString() : String(x))),
-    msoNames: (r.msoNames as string[]) ?? [],
-  }));
+  const channelIds = rows.map((r) => r.id);
+  const [cdRows, cmRows] = await Promise.all([
+    Promise.all(channelIds.map((cid) => channelDistricts.byChannel(cid))),
+    Promise.all(channelIds.map((cid) => channelMsos.byChannel(cid))),
+  ]);
+  const cdFlat = cdRows.flat() as ChannelDistrict[];
+  const cmFlat = cmRows.flat() as ChannelMso[];
+
+  const districtIds = [...new Set(cdFlat.map((x) => x.districtId))];
+  const msoIds = [...new Set(cmFlat.map((x) => x.msoId))];
+  const [districtRows, msoRows] = await Promise.all([
+    Promise.all(districtIds.map((id) => districts.byId(id))),
+    Promise.all(msoIds.map((id) => msos.byId(id))),
+  ]);
+  const districtMap = new Map(districtRows.filter((d): d is District => !!d).map((d) => [d.id, d.name]));
+  const msoMap = new Map(msoRows.filter((m): m is Mso => !!m).map((m) => [m.id, m.name]));
+
+  const stateIds = [...new Set(rows.map((r) => r.stateId).filter((x): x is string => !!x))];
+  const stateRows = await Promise.all(stateIds.map((id) => states.byId(id)));
+  const stateMap = new Map(stateRows.filter((s): s is State => !!s).map((s) => [s.id, s.name]));
+
+  const cdByChannel = new Map<string, string[]>(channelIds.map((cid) => [cid, []]));
+  for (const x of cdFlat) cdByChannel.get(x.channelId)?.push(x.districtId);
+  const cmByChannel = new Map<string, string[]>(channelIds.map((cid) => [cid, []]));
+  for (const x of cmFlat) cmByChannel.get(x.channelId)?.push(x.msoId);
+
+  return rows.map((r) => {
+    const dIds = [...new Set(cdByChannel.get(r.id) ?? [])];
+    const mIds = [...new Set(cmByChannel.get(r.id) ?? [])];
+    return {
+      id: r.id,
+      name: r.name,
+      url: r.url,
+      operatorName: r.operatorName,
+      operatorContact: r.operatorContact,
+      operatorEmail: r.operatorEmail,
+      stateId: r.stateId,
+      stateName: r.stateId ? (stateMap.get(r.stateId) ?? null) : null,
+      active: r.active,
+      districtIds: dIds,
+      districtNames: dIds.map((id) => districtMap.get(id) ?? "").filter(Boolean).sort(),
+      msoIds: mIds,
+      msoNames: mIds.map((id) => msoMap.get(id) ?? "").filter(Boolean).sort(),
+    };
+  });
 }

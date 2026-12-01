@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Icon } from "./Icon";
 import { PlayerModal } from "./Player";
-import { Badge, Button, Card, StatusBadge } from "./ui";
+import { Badge, Button, Card, StatusBadge, cn } from "./ui";
 import { fmtDate, todayStr } from "@/lib/date";
 import type { CampaignDetail, Id } from "@/lib/types";
 
@@ -13,16 +13,39 @@ function dayDiff(a: string, b: string) {
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
 }
 
-function Chips({ items, max, tone }: { items: string[]; max: number; tone?: "blue" | "slate" }) {
+function Chips({ items, max, tone, active, onSelect }: { items: string[]; max: number; tone?: "blue" | "slate"; active?: string; onSelect?: (name: string) => void }) {
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, max);
   return (
     <span className="flex flex-wrap gap-1.5">
-      {shown.map((i) => (
-        <Badge key={i} tone={tone}>
-          {i}
-        </Badge>
-      ))}
+      {shown.map((i) => {
+        const isActive = active === i;
+        if (onSelect) {
+          return (
+            <button
+              key={i}
+              type="button"
+              onClick={() => onSelect(isActive ? "" : i)}
+              title={isActive ? "Clear district filter" : `Filter channels by ${i}`}
+              className={cn(
+                "rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset transition-colors",
+                isActive
+                  ? "bg-brand-600 text-white ring-brand-600"
+                  : tone === "blue"
+                    ? "bg-sky-50 text-sky-700 ring-sky-600/20 hover:bg-brand-50 hover:text-brand-700 hover:ring-brand-400"
+                    : "bg-slate-100 text-slate-600 ring-slate-500/20 hover:bg-brand-50 hover:text-brand-700 hover:ring-brand-400",
+              )}
+            >
+              {i}
+            </button>
+          );
+        }
+        return (
+          <Badge key={i} tone={tone}>
+            {i}
+          </Badge>
+        );
+      })}
       {items.length > max && (
         <button onClick={() => setAll((x) => !x)} className="text-xs font-medium text-brand-600 hover:underline">
           {all ? "Show less" : `+${items.length - max} more`}
@@ -32,12 +55,24 @@ function Chips({ items, max, tone }: { items: string[]; max: number; tone?: "blu
   );
 }
 
-export function CampaignCard({ campaign: c, isAdmin = false }: { campaign: CampaignDetail; isAdmin?: boolean }) {
+export function CampaignCard({
+  campaign: c,
+  isAdmin = false,
+  activeDistrict,
+  onDistrictSelect,
+}: {
+  campaign: CampaignDetail;
+  isAdmin?: boolean;
+  activeDistrict?: string;
+  onDistrictSelect?: (name: string) => void;
+}) {
   const [playing, setPlaying] = useState<{ id: Id; name: string } | null>(null);
   const [showAll, setShowAll] = useState(false);
   const today = todayStr();
   const canPlayNow = isAdmin || c.status === "running";
-  const channels = showAll ? c.channels : c.channels.slice(0, 9);
+  // When a district filter is active, only channels covering that district are shown.
+  const visibleChannels = activeDistrict ? c.channels.filter((ch) => ch.districts.includes(activeDistrict)) : c.channels;
+  const channels = showAll ? visibleChannels : visibleChannels.slice(0, 9);
 
   const timing =
     c.status === "running"
@@ -66,7 +101,7 @@ export function CampaignCard({ campaign: c, isAdmin = false }: { campaign: Campa
         {[
           ["Start date", fmtDate(c.startDate)],
           ["End date", fmtDate(c.endDate)],
-          ["Slot", String(c.slot)],
+          ["Rotation", String(c.slot)],
           ["Channels", String(c.channels.length)],
         ].map(([k, v]) => (
           <div key={k}>
@@ -83,22 +118,24 @@ export function CampaignCard({ campaign: c, isAdmin = false }: { campaign: Campa
         <div className="col-span-2 sm:col-span-4">
           <dt className="mb-1.5 text-xs font-medium uppercase tracking-wide text-slate-400">Districts</dt>
           <dd>
-            <Chips items={c.districts} max={8} />
+            <Chips items={c.districts} max={8} active={activeDistrict} onSelect={onDistrictSelect} />
           </dd>
         </div>
       </dl>
 
       <div className="border-t border-slate-100 bg-slate-50/60 p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-800">Assigned channels</h3>
+          <h3 className="text-sm font-semibold text-slate-800">Assigned channels{activeDistrict && <span className="ml-2 text-xs font-normal text-slate-500">in {activeDistrict}</span>}</h3>
           {!canPlayNow && (
             <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
               <Icon name="lock" className="size-3.5" /> {lockReason}
             </span>
           )}
         </div>
-        {c.channels.length === 0 ? (
-          <p className="py-4 text-center text-sm text-slate-500">No channels assigned to this campaign.</p>
+        {visibleChannels.length === 0 ? (
+          <p className="py-4 text-center text-sm text-slate-500">
+            {activeDistrict ? `No channels in ${activeDistrict} for this campaign.` : "No channels assigned to this campaign."}
+          </p>
         ) : (
           <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
             {channels.map((ch) => {
@@ -128,10 +165,10 @@ export function CampaignCard({ campaign: c, isAdmin = false }: { campaign: Campa
             })}
           </ul>
         )}
-        {c.channels.length > 9 && (
+        {visibleChannels.length > 9 && (
           <div className="mt-3 text-center">
             <Button variant="ghost" size="sm" onClick={() => setShowAll((s) => !s)}>
-              {showAll ? "Show fewer channels" : `Show all ${c.channels.length} channels`}
+              {showAll ? "Show fewer channels" : `Show all ${visibleChannels.length} channels`}
             </Button>
           </div>
         )}

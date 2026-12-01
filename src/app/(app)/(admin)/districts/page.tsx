@@ -8,7 +8,6 @@ import { useOptions, useSave } from "@/lib/hooks";
 import type { DistrictRow } from "@/lib/types";
 
 const columns: Column<DistrictRow>[] = [
-  { key: "id", header: "ID", cell: (r) => <span className="text-slate-500">{r.id}</span>, className: "w-20" },
   { key: "name", header: "Name", primary: true, cell: (r) => <span className="font-medium text-slate-900">{r.name}</span> },
   { key: "state", header: "State", cell: (r) => r.stateName },
 ];

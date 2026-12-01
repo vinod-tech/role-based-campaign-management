@@ -7,12 +7,12 @@ import { Icon } from "@/components/Icon";
 import { Button, Field, inputCls } from "@/components/ui";
 import { api } from "@/lib/api";
 
-const DEMOS = [
+/*const DEMOS = [
   { label: "Admin", username: "admin", password: "admin123", note: "Full access" },
   { label: "Sponsor", username: "777foods", password: "sponsor123", note: "777 Foods" },
   { label: "Sponsor", username: "tcm", password: "sponsor123", note: "The Chennai Mobiles" },
 ];
-
+*/
 export function LoginForm() {
   const router = useRouter();
   const [username, setUsername] = useState("");
@@ -102,7 +102,7 @@ export function LoginForm() {
             </Button>
           </form>
 
-          <div className="mt-8 rounded-xl border border-slate-200 bg-white p-4">
+          {/*<div className="mt-8 rounded-xl border border-slate-200 bg-white p-4">
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Demo accounts</p>
             <ul className="space-y-1.5">
               {DEMOS.map((d) => (
@@ -125,7 +125,7 @@ export function LoginForm() {
               ))}
             </ul>
             <p className="mt-2 text-xs text-slate-400">Click to fill. Passwords: admin123 / sponsor123.</p>
-          </div>
+          </div>*/}
         </div>
       </div>
     </div>

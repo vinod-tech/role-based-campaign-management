@@ -1,6 +1,8 @@
-import { ObjectId } from "mongodb";
-import { col, ensureIndexes } from "./index";
-import type { Campaign, Channel, District, Mso, Sponsor, State, User } from "./schema";import { hashPassword } from "../lib/password";
+import * as entities from "./entities";
+import { newId } from "./entities";
+import { ensureTable, store } from "./index";
+import type { Campaign, Channel, District, Mso, Sponsor, State, User } from "./schema";
+import { hashPassword } from "../lib/password";
 import { addDays, todayStr } from "../lib/date";
 
 const STATES = [
@@ -91,16 +93,18 @@ export function seedIfEmpty(): Promise<void> {
   return seeding;
 }
 
+/** Test hook: forget the memoized seed run so a cleared table can be re-seeded. */
+export function resetSeedMemo(): void {
+  seeding = null;
+}
+
 async function runSeed() {
-  await ensureIndexes();
+  await ensureTable();
   // Cross-process guard: only the first caller to claim the lock seeds.
+  const claimed = await entities.seedLocks.claim();
+  if (!claimed) return; // someone else is seeding (or has seeded)
   try {
-    await col.seedLocks.insertOne({ _id: "seed", at: new Date() });
-  } catch {
-    return; // someone else is seeding (or has seeded)
-  }
-  try {
-    if ((await col.users.countDocuments()) > 0) return;
+    if ((await entities.users.all()).length > 0) return;
 
     let seed = 12345;
     const rand = (min: number, max: number) => {
@@ -110,21 +114,15 @@ async function runSeed() {
     const day = 86400000;
 
     // States & districts
-    const stateDocs: State[] = STATES.map((name) => ({ _id: new ObjectId(), name }));
-    const stateRes = await col.states.insertMany(stateDocs, { ordered: true });
-    if (stateRes.insertedCount !== stateDocs.length) {
-      throw new Error(`states seed incomplete: ${stateRes.insertedCount}/${stateDocs.length}`);
-    }
-    const stateId = new Map(stateDocs.map((s) => [s.name, s._id]));
+    const stateDocs: State[] = STATES.map((name) => ({ id: newId(), name }));
+    await store.batchPut(stateDocs.map((s) => ({ ...s, pk: "state", sk: s.id })));
+    const stateId = new Map(stateDocs.map((s) => [s.name, s.id]));
     const districtDocs: District[] = Object.entries(DISTRICTS).flatMap(([st, list]) =>
-      list.map((name) => ({ _id: new ObjectId(), name, stateId: stateId.get(st)! })),
+      list.map((name) => ({ id: newId(), name, stateId: stateId.get(st)! })),
     );
-    const districtRes = await col.districts.insertMany(districtDocs, { ordered: true });
-    if (districtRes.insertedCount !== districtDocs.length) {
-      throw new Error(`districts seed incomplete: ${districtRes.insertedCount}/${districtDocs.length}`);
-    }
-    const districtId = new Map(districtDocs.map((d) => [`${d.stateId.toHexString()}|${d.name}`, d._id]));
-    const did = (st: string, name: string) => districtId.get(`${stateId.get(st)!.toHexString()}|${name}`)!;
+    await store.batchPut(districtDocs.map((d) => ({ ...d, pk: "district", sk: d.id })));
+    const districtId = new Map(districtDocs.map((d) => [`${d.stateId}|${d.name}`, d.id]));
+    const did = (st: string, name: string) => districtId.get(`${stateId.get(st)!}|${name}`)!;
 
     // MSOs
     const msoDocs: Mso[] = [];
@@ -138,17 +136,17 @@ async function runSeed() {
       DISTRICTS[st].forEach((d, i) => {
         mlist.forEach((m, j) => {
           if (j === 1 && i % 3 !== 0) return;
-          msoDocs.push({ _id: new ObjectId(), name: m, stateId: stateId.get(st)!, districtId: did(st, d), noBox: m === "TCCL" ? 0 : rand(20000, 99000) });
+          msoDocs.push({ id: newId(), name: m, stateId: stateId.get(st)!, districtId: did(st, d), noBox: m === "TCCL" ? 0 : rand(20000, 99000) });
         });
       });
     }
-    await col.msos.insertMany(msoDocs, { ordered: true });
-    const msosByDistrict = new Map<string, ObjectId[]>();
-    for (const m of msoDocs) msosByDistrict.set(m.districtId.toHexString(), [...(msosByDistrict.get(m.districtId.toHexString()) ?? []), m._id]);
+    await store.batchPut(msoDocs.map((m) => ({ ...m, pk: "mso", sk: m.id })));
+    const msosByDistrict = new Map<string, string[]>();
+    for (const m of msoDocs) msosByDistrict.set(m.districtId, [...(msosByDistrict.get(m.districtId) ?? []), m.id]);
 
     // Channels
     const channelDocs: Channel[] = [];
-    const channelMeta: { primary: ObjectId; secondary?: ObjectId }[] = [];
+    const channelMeta: { primary: string; secondary?: string }[] = [];
     let counter = 0;
     for (const st of ["Tamil Nadu", "Puducherry", "Kerala", "Andhra Pradesh"]) {
       const list = DISTRICTS[st];
@@ -158,7 +156,7 @@ async function runSeed() {
           const op = OPERATORS[(counter + k) % OPERATORS.length];
           counter++;
           channelDocs.push({
-            _id: new ObjectId(),
+            id: newId(),
             name: brand,
             url: STREAMS[counter % STREAMS.length],
             operatorName: op,
@@ -166,7 +164,7 @@ async function runSeed() {
             operatorEmail: counter % 3 === 0 ? `${op.toLowerCase().replace(/\s+/g, ".")}@${brand.toLowerCase().replace(/[^a-z0-9]+/g, "")}.in` : null,
             stateId: stateId.get(st)!,
             active: counter % 11 !== 0,
-            createdAt: new Date(Date.now() - rand(0, 175) * day),
+            createdAt: new Date(Date.now() - rand(0, 175) * day).toISOString(),
           });
           channelMeta.push({
             primary: did(st, d),
@@ -175,50 +173,52 @@ async function runSeed() {
         }
       });
     }
-    await col.channels.insertMany(channelDocs, { ordered: true });
-    const cdDocs: { channelId: ObjectId; districtId: ObjectId }[] = [];
-    const cmDocs: { channelId: ObjectId; msoId: ObjectId }[] = [];
-    const channelsByDistrict = new Map<string, ObjectId[]>();
+    await store.batchPut(channelDocs.map((c) => ({ ...c, pk: "channel", sk: c.id })));
+    const cdDocs: { channelId: string; districtId: string }[] = [];
+    const cmDocs: { channelId: string; msoId: string }[] = [];
+    const channelsByDistrict = new Map<string, string[]>();
     channelDocs.forEach((c, i) => {
       const meta = channelMeta[i];
       for (const d of [meta.primary, meta.secondary]) {
         if (d === undefined) continue;
-        cdDocs.push({ channelId: c._id, districtId: d });
-        channelsByDistrict.set(d.toHexString(), [...(channelsByDistrict.get(d.toHexString()) ?? []), c._id]);
+        cdDocs.push({ channelId: c.id, districtId: d });
+        channelsByDistrict.set(d, [...(channelsByDistrict.get(d) ?? []), c.id]);
       }
-      for (const m of msosByDistrict.get(meta.primary.toHexString()) ?? []) cmDocs.push({ channelId: c._id, msoId: m });
+      for (const m of msosByDistrict.get(meta.primary) ?? []) cmDocs.push({ channelId: c.id, msoId: m });
     });
-    await col.channelDistricts.insertMany(cdDocs.map((x) => ({ ...x, _id: new ObjectId() })), { ordered: true });
-    await col.channelMsos.insertMany(cmDocs.map((x) => ({ ...x, _id: new ObjectId() })), { ordered: true });
+    await store.batchPut(cdDocs.map((x) => ({ pk: `chdist#${x.channelId}`, sk: x.districtId, ...x })));
+    await store.batchPut(cmDocs.map((x) => ({ pk: `chmso#${x.channelId}`, sk: x.msoId, ...x })));
 
     // Admin + sponsors
-    const admin: User = { _id: new ObjectId(), username: "admin", passwordHash: hashPassword("admin123"), name: "Vinod T", role: "admin", sponsorId: null };
-    await col.users.insertOne(admin);
+    const admin: User = { id: newId(), username: "admin", passwordHash: hashPassword("admin123"), name: "Vinod T", role: "admin", sponsorId: null };
+    await entities.users.createLogin(admin);
     const sponsorDocs: Sponsor[] = SPONSORS.map(
       (s, i): Sponsor => ({
-        _id: new ObjectId(),
+        id: newId(),
         name: s.name,
         email: s.email,
         contactNo: s.contactNo,
         contactPerson: s.contactPerson,
-        createdAt: new Date(Date.now() - (i * 17 + 3) * day),
+        createdAt: new Date(Date.now() - (i * 17 + 3) * day).toISOString(),
       }),
     );
-    await col.sponsors.insertMany(sponsorDocs, { ordered: true });
-    const sponsorId = new Map(sponsorDocs.map((s) => [s.name, s._id]));
+    await store.batchPut(sponsorDocs.map((s) => ({ ...s, pk: "sponsor", sk: s.id })));
+    const sponsorId = new Map(sponsorDocs.map((s) => [s.name, s.id]));
     const sponsorHash = hashPassword("sponsor123");
-    await col.users.insertMany(
+    await store.batchPut(
       SPONSORS.map(
-        (s): User => ({
-          _id: new ObjectId(),
-          username: s.username,
-          passwordHash: sponsorHash,
-          name: s.contactPerson,
-          role: "sponsor",
-          sponsorId: sponsorId.get(s.name)!,
-        }),
+        (s): Record<string, unknown> => {
+          const u: User = {
+            id: newId(),
+            username: s.username,
+            passwordHash: sponsorHash,
+            name: s.contactPerson,
+            role: "sponsor",
+            sponsorId: sponsorId.get(s.name)!,
+          };
+          return { ...u, pk: "user", sk: `name#${u.username}`, gsi1pk: "user#username", gsi1sk: u.username };
+        },
       ),
-      { ordered: true },
     );
 
     // Campaigns (dates are relative to today so statuses look alive)
@@ -228,9 +228,9 @@ async function runSeed() {
         const st = c.states.find((s) => DISTRICTS[s]?.includes(d));
         return did(st!, d);
       });
-      const chIds = [...new Set(dIds.flatMap((d) => (channelsByDistrict.get(d.toHexString()) ?? []).slice(0, 4)))];
+      const chIds = [...new Set(dIds.flatMap((d) => (channelsByDistrict.get(d) ?? []).slice(0, 4)))];
       return {
-        _id: new ObjectId(),
+        id: newId(),
         name: c.name,
         sponsorId: sponsorId.get(c.sponsor)!,
         startDate: addDays(today, c.start),
@@ -239,13 +239,13 @@ async function runSeed() {
         stateIds: c.states.map((s) => stateId.get(s)!),
         districtIds: dIds,
         channelIds: chIds,
-        createdAt: new Date(),
+        createdAt: new Date().toISOString(),
       };
     });
-    await col.campaigns.insertMany(campaignDocs, { ordered: true });
+    await store.batchPut(campaignDocs.map((c) => ({ ...c, pk: "campaign", sk: c.id })));
   } catch (e) {
     // Release the lock so a transient failure can be retried on the next boot.
-    await col.seedLocks.deleteOne({ _id: "seed" }).catch(() => undefined);
+    await entities.seedLocks.release().catch(() => undefined);
     throw e;
   }
 }

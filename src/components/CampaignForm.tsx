@@ -74,7 +74,7 @@ export function CampaignForm({ initial }: { initial?: CampaignDetail }) {
     if (!f.startDate) e.startDate = "Pick a start date";
     if (!f.endDate) e.endDate = "Pick an end date";
     else if (f.startDate && f.endDate < f.startDate) e.endDate = "End date must be on or after the start date";
-    if (!/^\d+$/.test(f.slot) || Number(f.slot) < 1) e.slot = "Enter a slot of 1 or more";
+    if (!/^\d+$/.test(f.slot) || Number(f.slot) < 1) e.slot = "Enter a rotation of 1 or more";
     if (f.stateIds.length === 0) e.stateIds = "Select at least one state";
     if (f.districtIds.length === 0) e.districtIds = "Select at least one district";
     if (f.channelIds.length === 0) e.channelIds = "Select at least one channel";
@@ -120,7 +120,7 @@ export function CampaignForm({ initial }: { initial?: CampaignDetail }) {
             ))}
           </select>
         </Field>
-        <Field label="Slot" required error={errors.slot} hint="Ad slot length / count for this campaign">
+        <Field label="Rotation" required error={errors.slot} hint="Ad rotation length / count for this campaign">
           <input className={inputCls} inputMode="numeric" value={f.slot} onChange={(e) => setF((s) => ({ ...s, slot: e.target.value }))} />
         </Field>
         <Field label="Start date" required error={errors.startDate}>

@@ -2,8 +2,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
-import { ObjectId } from "mongodb";
-import { col } from "@/db";
+import { users } from "@/db/entities";
 import { HttpError } from "./http";
 import { hashPassword, verifyPassword } from "./password";
 import type { Role, SessionUser } from "./types";
@@ -33,7 +32,7 @@ function readToken(token: string | undefined): string | null {
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   try {
     const { uid, exp } = JSON.parse(Buffer.from(payload, "base64url").toString()) as { uid: string; exp: number };
-    return exp > Date.now() && ObjectId.isValid(uid) ? uid : null;
+    return exp > Date.now() && /^[0-9a-fA-F]{24}$/.test(uid) ? uid : null;
   } catch {
     return null;
   }
@@ -58,15 +57,9 @@ export async function endSession() {
 export const getSession = cache(async (): Promise<SessionUser | null> => {
   const uid = readToken((await cookies()).get(COOKIE)?.value);
   if (!uid) return null;
-  const u = await col.users.findOne({ _id: new ObjectId(uid) });
+  const u = await users.byId(uid);
   if (!u) return null;
-  return {
-    id: u._id.toHexString(),
-    username: u.username,
-    name: u.name,
-    role: u.role as Role,
-    sponsorId: u.sponsorId?.toHexString() ?? null,
-  };
+  return { id: u.id, username: u.username, name: u.name, role: u.role as Role, sponsorId: u.sponsorId ?? null };
 });
 
 /** Per-request memoization: React cache() persists across the whole RSC render,
@@ -75,15 +68,9 @@ export const getSession = cache(async (): Promise<SessionUser | null> => {
 export async function getSessionFresh(): Promise<SessionUser | null> {
   const uid = readToken((await cookies()).get(COOKIE)?.value);
   if (!uid) return null;
-  const u = await col.users.findOne({ _id: new ObjectId(uid) });
+  const u = await users.byId(uid);
   if (!u) return null;
-  return {
-    id: u._id.toHexString(),
-    username: u.username,
-    name: u.name,
-    role: u.role as Role,
-    sponsorId: u.sponsorId?.toHexString() ?? null,
-  };
+  return { id: u.id, username: u.username, name: u.name, role: u.role as Role, sponsorId: u.sponsorId ?? null };
 }
 
 export async function requireUser(): Promise<SessionUser> {

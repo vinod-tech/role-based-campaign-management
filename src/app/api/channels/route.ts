@@ -1,58 +1,57 @@
-import { ObjectId } from "mongodb";
-import { col, ensureIndexes } from "@/db";
+import { channelDistricts, channelMsos, channels, districts } from "@/db/entities";
 import { requireAdmin } from "@/lib/auth";
 import { listChannels } from "@/lib/channels";
-import { handle, intParam, rxQ, paging } from "@/lib/http";
+import { handle, isId, paging } from "@/lib/http";
 import { channelSchema } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
 export const GET = handle(async (req: Request) => {
   await requireAdmin();
-  await ensureIndexes();
   const { u, page, pageSize, q, offset } = paging(req);
-  const stateId = intParam(u, "stateId");
+  const stateId = u.searchParams.get("stateId") ?? "";
   const active = u.searchParams.get("active");
-  const where: Record<string, unknown> = {};
-  if (q) {
-    const districts = await col.districts.find({ name: { $regex: rxQ(q), $options: "i" } }, { projection: { _id: 1 } }).toArray();
-    const rx = { $regex: rxQ(q), $options: "i" };
-    const ors: Record<string, unknown>[] = [{ name: rx }, { operatorName: rx }];
-    if (districts.length) {
-      const cds = await col.channelDistricts.find({ districtId: { $in: districts.map((d) => d._id) } }, { projection: { channelId: 1 } }).toArray();
-      if (cds.length) ors.push({ _id: { $in: [...new Set(cds.map((c) => c.channelId))] } });
-    }
-    where.$or = ors;
-  }
-  if (stateId !== undefined) {
-    if (!ObjectId.isValid(String(stateId))) return Response.json({ items: [], total: 0, page, pageSize });
-    where.stateId = new ObjectId(String(stateId));
-  }
-  if (active === "1") where.active = true;
-  if (active === "0") where.active = false;
 
-  const total = await col.channels.countDocuments(where);
-  const items = await listChannels(where, pageSize, offset);
-  return Response.json({ items, total, page, pageSize });
+  let rows = await channels.all();
+  if (q) {
+    const needle = q.toLowerCase();
+    const matchedDistricts = (await districts.all()).filter((d) => d.name.toLowerCase().includes(needle));
+    const channelIdsByDistrict = new Set<string>();
+    for (const d of matchedDistricts) {
+      for (const cd of await channelDistricts.byDistrict(d.id)) channelIdsByDistrict.add(cd.channelId);
+    }
+    rows = rows.filter(
+      (r) => r.name.toLowerCase().includes(needle) || (r.operatorName ?? "").toLowerCase().includes(needle) || channelIdsByDistrict.has(r.id),
+    );
+  }
+  if (stateId) {
+    if (!isId(stateId)) return Response.json({ items: [], total: 0, page, pageSize });
+    rows = rows.filter((r) => r.stateId === stateId);
+  }
+  if (active === "1") rows = rows.filter((r) => r.active);
+  if (active === "0") rows = rows.filter((r) => !r.active);
+
+  const total = rows.length;
+  const pageRows = rows.slice(offset, offset + pageSize);
+  const details = await listChannels({ ids: pageRows.map((r) => r.id) });
+  return Response.json({ items: details, total, page, pageSize });
 });
 
 export const POST = handle(async (req: Request) => {
   await requireAdmin();
   const body = channelSchema.parse(await req.json());
   const { districtIds, msoIds, ...fields } = body;
-  const id = new ObjectId();
-  await col.channels.insertOne({
-    _id: id,
+  const created = await channels.create({
     name: fields.name,
     url: fields.url,
     operatorName: fields.operatorName,
     operatorContact: fields.operatorContact,
     operatorEmail: fields.operatorEmail,
-    stateId: new ObjectId(fields.stateId),
+    stateId: fields.stateId,
     active: fields.active,
-    createdAt: new Date(),
+    createdAt: new Date().toISOString(),
   });
-  if (districtIds.length) await col.channelDistricts.insertMany(districtIds.map((districtId) => ({ _id: new ObjectId(), channelId: id, districtId: new ObjectId(districtId) })));
-  if (msoIds.length) await col.channelMsos.insertMany(msoIds.map((msoId) => ({ _id: new ObjectId(), channelId: id, msoId: new ObjectId(msoId) })));
-  return Response.json({ id: id.toHexString() }, { status: 201 });
+  if (districtIds.length) await Promise.all(districtIds.map((districtId) => channelDistricts.create(created.id, districtId)));
+  if (msoIds.length) await Promise.all(msoIds.map((msoId) => channelMsos.create(created.id, msoId)));
+  return Response.json({ id: created.id }, { status: 201 });
 });

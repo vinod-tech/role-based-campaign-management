@@ -1,6 +1,5 @@
-import { ObjectId } from "mongodb";
 import { z } from "zod";
-import { col } from "@/db";
+import { campaigns, sponsors, users, newId } from "@/db/entities";
 import { requireAdmin } from "@/lib/auth";
 import { handle, HttpError, idFrom } from "@/lib/http";
 import { hashPassword } from "@/lib/password";
@@ -18,18 +17,18 @@ export const PUT = handle(async (req: Request, ctx: Ctx) => {
   await requireAdmin();
   const id = await idFrom(ctx);
   const { username, password, ...fields } = schema.parse(await req.json());
-  const res = await col.sponsors.updateOne(
-    { _id: id },
-    { $set: { name: fields.name, email: fields.email, contactNo: fields.contactNo, contactPerson: fields.contactPerson } },
-  );
-  if (res.matchedCount === 0) throw new HttpError(404, "Sponsor not found");
+  const exists = await sponsors.byId(id);
+  if (!exists) throw new HttpError(404, "Sponsor not found");
+  await sponsors.update(id, { name: fields.name, email: fields.email, contactNo: fields.contactNo, contactPerson: fields.contactPerson });
   const name = fields.contactPerson ?? fields.name;
   const userPatch: Record<string, unknown> = { username, name };
   if (password) userPatch.passwordHash = hashPassword(password);
-  const userRes = await col.users.updateOne({ sponsorId: id }, { $set: userPatch });
-  if (userRes.matchedCount === 0) {
-    await col.users.insertOne({
-      _id: new ObjectId(),
+  const sponsorUsers = await users.bySponsor(id);
+  if (sponsorUsers.length) {
+    await users.update(sponsorUsers[0].id, userPatch);
+  } else {
+    await users.createLogin({
+      id: newId(),
       username,
       passwordHash: hashPassword(password || "changeme123"),
       name,
@@ -44,8 +43,10 @@ export const DELETE = handle(async (_req: Request, ctx: Ctx) => {
   await requireAdmin();
   const id = await idFrom(ctx);
   // Cascade: sponsor's login and all of their campaigns.
-  await col.users.deleteMany({ sponsorId: id });
-  await col.campaigns.deleteMany({ sponsorId: id });
-  await col.sponsors.deleteOne({ _id: id });
+  const sponsorUsers = await users.bySponsor(id);
+  await Promise.all(sponsorUsers.map((u) => users.delete(u.id)));
+  const sponsorCampaigns = await campaigns.bySponsor(id);
+  await Promise.all(sponsorCampaigns.map((c) => campaigns.delete(c.id)));
+  await sponsors.delete(id);
   return Response.json({ ok: true });
 });
