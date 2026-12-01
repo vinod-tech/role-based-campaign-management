@@ -16,7 +16,7 @@ const TABLE = process.env.DYNAMODB_TABLE || "adcast";
  * otherwise a missing env var takes down every SSR route (500 on all pages).
  * Callers get a rejected promise on first use instead. */
 function makeClient() {
-  const region = process.env.AWS_REGION || "us-east-1";
+  const region = process.env.AWS_REGION || process.env.REGION || "us-east-1";
   const ddb = new DynamoDBClient({
     region,
     ...(process.env.DYNAMODB_ENDPOINT ? { endpoint: process.env.DYNAMODB_ENDPOINT } : {}),
