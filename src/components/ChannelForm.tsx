@@ -40,7 +40,7 @@ export function ChannelForm({ initial }: { initial?: ChannelRow }) {
   function validate() {
     const e: Record<string, string> = {};
     if (f.name.trim().length < 2) e.name = "Channel name is required";
-    if (!/^https?:\/\/\S+\.\S+/i.test(f.url.trim())) e.url = "Enter a valid URL starting with http:// or https://";
+    if (!/^(https?|rtmp|rtmps|rtsp):\/\/\S+\.\S+/i.test(f.url.trim())) e.url = "Enter a valid URL starting with http(s)://, rtmp://, rtmps:// or rtsp://";
     if (f.operatorEmail && !/^\S+@\S+\.\S+$/.test(f.operatorEmail)) e.operatorEmail = "Enter a valid email";
     if (!f.stateId) e.stateId = "Select a state";
     if (f.stateId && f.districtIds.length === 0) e.districtIds = "Select at least one district";
@@ -76,8 +76,13 @@ export function ChannelForm({ initial }: { initial?: ChannelRow }) {
         <Field label="Channel name" required error={errors.name}>
           <input className={inputCls} value={f.name} onChange={set("name")} placeholder="e.g. 7 Star TV" />
         </Field>
-        <Field label="Stream URL" required error={errors.url}>
-          <input className={inputCls} type="url" value={f.url} onChange={set("url")} placeholder="https://…/stream.m3u8" />
+        <Field
+          label="Stream URL"
+          required
+          error={errors.url}
+          hint={/^(rtmp|rtmps|rtsp):/i.test(f.url) ? "RTMP/RTSP streams can’t play in browsers; an HLS (m3u8) address is used when the server provides one." : undefined}
+        >
+          <input className={inputCls} type="url" value={f.url} onChange={set("url")} placeholder="https://…/stream.m3u8 or rtmp://server/app/stream" />
         </Field>
         <Field label="Operator name">
           <input className={inputCls} value={f.operatorName} onChange={set("operatorName")} />

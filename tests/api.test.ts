@@ -457,6 +457,52 @@ describe("play API", () => {
     expect(body.url).toMatch(/^https?:\/\//);
   });
 
+  it("resolves an RTMP channel to its HLS playlist when the server exposes one", async () => {
+    const campaign = (await campaigns.all())[0];
+    const channelId = campaign.channelIds[0];
+    const original = (await channels.byId(channelId))!;
+    await channels.update(channelId, { url: "rtmp://hls-server.test:1935/live/stream?psk=secret" });
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u === "http://hls-server.test:1935/live/stream/playlist.m3u8?psk=secret") {
+        return new Response("#EXTM3U\n", { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" } });
+      }
+      throw new TypeError("unreachable");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const res = await playGET(req(`/api/play?campaignId=${campaign.id}&channelId=${channelId}`));
+      const body = (await res.json()) as { url: string };
+      expect(res.status).toBe(200);
+      expect(body.url).toBe("http://hls-server.test:1935/live/stream/playlist.m3u8?psk=secret");
+    } finally {
+      vi.unstubAllGlobals();
+      await channels.update(channelId, { url: original.url });
+    }
+  });
+
+  it("returns the RTMP url unchanged when no HLS playlist is reachable", async () => {
+    const campaign = (await campaigns.all())[0];
+    const channelId = campaign.channelIds[0];
+    const original = (await channels.byId(channelId))!;
+    await channels.update(channelId, { url: "rtmp://no-hls.test:1935/live/stream" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("unreachable");
+      }),
+    );
+    try {
+      const res = await playGET(req(`/api/play?campaignId=${campaign.id}&channelId=${channelId}`));
+      const body = (await res.json()) as { url: string };
+      expect(res.status).toBe(200);
+      expect(body.url).toBe("rtmp://no-hls.test:1935/live/stream");
+    } finally {
+      vi.unstubAllGlobals();
+      await channels.update(channelId, { url: original.url });
+    }
+  });
+
   it("sponsor cannot play another sponsor's campaign", async () => {
     const sponsor = (await sponsors.all()).find((s) => s.name === "777 Foods")!;
     const sponsorUser = (await users.bySponsor(sponsor.id))[0];

@@ -33,7 +33,7 @@ export const channelSchema = z.object({
     .string()
     .trim()
     .url("Enter a valid URL")
-    .refine((v) => /^https?:\/\//i.test(v), "URL must start with http:// or https://"),
+    .refine((v) => /^(https?|rtmp|rtmps|rtsp):\/\//i.test(v), "URL must start with http://, https://, rtmp://, rtmps:// or rtsp://"),
   operatorName: optionalText(80),
   operatorContact: optionalText(20),
   operatorEmail: optionalEmail,

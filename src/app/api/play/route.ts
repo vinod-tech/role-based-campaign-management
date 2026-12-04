@@ -1,38 +1,25 @@
-import { campaigns, channels } from "@/db/entities";
-import { requireUser } from "@/lib/auth";
-import { fmtDate, statusOf } from "@/lib/date";
-import { handle, HttpError, isId } from "@/lib/http";
+import { authorizePlay } from "@/lib/play";
+import { handle } from "@/lib/http";
+import { resolveHlsFromRtmp, upgradeToHttps } from "@/lib/stream";
 
 export const dynamic = "force-dynamic";
 
 // Returns the stream URL only when the user may play the channel for this campaign:
 // sponsors -> own campaign, assigned channel, and only between start and end date.
+// RTMP/RTSP channels are resolved to an HLS playlist when the server exposes one,
+// and stored http:// HLS URLs are upgraded to https when the server supports it
+// (an https app origin cannot embed http:// streams).
 export const GET = handle(async (req: Request) => {
-  const user = await requireUser();
   const u = new URL(req.url);
-  const campaignId = u.searchParams.get("campaignId") ?? "";
-  const channelId = u.searchParams.get("channelId") ?? "";
-  if (!campaignId || !channelId) throw new HttpError(400, "campaignId and channelId are required");
-  if (!isId(campaignId) || !isId(channelId)) throw new HttpError(400, "Invalid id");
+  const { campaign, channel } = await authorizePlay(u.searchParams.get("campaignId") ?? "", u.searchParams.get("channelId") ?? "");
 
-  const c = await campaigns.byId(campaignId);
-  if (!c) throw new HttpError(404, "Campaign not found");
-  if (user.role !== "admin") {
-    if (c.sponsorId !== user.sponsorId) throw new HttpError(403, "This campaign is not assigned to you.");
-    const status = statusOf(c.startDate, c.endDate);
-    if (status !== "running") {
-      throw new HttpError(
-        403,
-        status === "upcoming"
-          ? `This campaign starts on ${fmtDate(c.startDate)}. Playback unlocks then.`
-          : `This campaign ended on ${fmtDate(c.endDate)}. Playback is no longer available.`,
-      );
-    }
+  let url = channel.url;
+  if (/^(rtmp|rtmps|rtsp):/i.test(url)) {
+    const hls = await resolveHlsFromRtmp(url);
+    if (hls) url = hls;
   }
-  if (!c.channelIds.includes(channelId)) throw new HttpError(403, "This channel is not part of the campaign.");
-
-  const ch = await channels.byId(channelId);
-  if (!ch) throw new HttpError(404, "Channel not found");
-  if (!ch.active) throw new HttpError(409, "This channel is currently inactive.");
-  return Response.json({ name: ch.name, url: ch.url, campaignName: c.name, endDate: c.endDate });
+  if (/^http:\/\//i.test(url)) {
+    url = await upgradeToHttps(url);
+  }
+  return Response.json({ name: channel.name, url, campaignName: campaign.name, endDate: campaign.endDate });
 });
